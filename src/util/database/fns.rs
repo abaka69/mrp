@@ -65,5 +65,62 @@ pub fn init_database() {
 pub fn add_package_to_installed(package: NewPackage, source: Source) {
     let conn = Connection::open(get_root() + "/etc/yaa/db/yaa.db").expect("failed to create package db??");
 
-    
+    let installed_files: String = vec_to_string(package.installed_files);
+
+    let package_source: String;
+    if source.url.is_none() {
+        package_source = source.name
+    } else {
+        package_source = format!("{},{}", source.name, source.url.unwrap());
+    }
+
+    conn.execute("
+        INSERT OR REPLACE INTO installed_package (name, groups, source, version, epoch, installed_files, provides, conflicts, dependencies)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9);",
+        params![package.name,
+        package.groups,
+        package_source,
+        package.epoch,
+        installed_files,
+        vec_to_string(package.provides),
+        vec_to_string(package.conflicts),
+        vec_to_string(package.dependencies)]
+    ).expect("package insertion to db failed!");
 }
+
+pub fn return_owned_files(package: &String) -> Result<Vec<String>, rusqlite::Error> {
+    let conn = Connection::open(get_root() + "/etc/yaa/db/yaa.db")?;
+    let mut files: Vec<String> = vec![];
+
+    let mut statement = conn.prepare("SELECT * FROM installed_package WHERE name = ?")?;
+
+    let result = statement.query_map([package], | package | {
+        return Ok(InstalledPackages{
+            name: package.get(0).unwrap(),
+            groups: string_to_vec(package.get::<usize, String>(1).unwrap()),
+            source: package.get(2).unwrap(),
+            version: package.get(3).unwrap(),
+            epoch: package.get(4).unwrap(),
+            installed_files: package.get::<usize, String>(5).unwrap().split(",").map(|s| s.to_string()).collect(),
+            provides: string_to_vec(package.get::<usize, String>(6).unwrap()),
+            conflicts: string_to_vec(package.get::<usize, String>(7).unwrap()),
+            dependencies: string_to_vec(package.get::<usize, String>(8).unwrap())
+        });
+    })?;
+
+    for pkg in result {
+        files = pkg?.installed_files.clone();
+    }
+
+    Ok(files)
+}
+
+pub fn remove_package_from_installed(package: &String) -> Result<(), rusqlite::Error>{
+    let conn = Connection::open(get_root() + "/etc/yaa/db/yaa.db")?;
+
+    conn.execute("DELETE FROM installed_packages WHERE name = ?1",
+    params![package])?;
+
+    OK(())
+}
+
